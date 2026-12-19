@@ -1,0 +1,28 @@
+{
+  "$schema": "https://github.com/SideStore/sidestore-source-types/raw/main/schema.json",
+  "name": "墨阅专属更新源",
+  "identifier": "com.inkreader.source",
+  "subtitle": "墨阅 InkReader iOS 原生小说阅读器自动更新源",
+  "apps": [
+    {
+      "name": "墨阅",
+      "bundleIdentifier": "com.inkreader.ios",
+      "developerName": "InkReader",
+      "subtitle": "纯净无广告的 iOS 原生液态玻璃小说阅读器",
+      "localizedDescription": "支持本地 TXT（UTF-8/GBK/Big5 自动识别与智能分章）与 EPUB（含封面图与正文插图），支持 3D 仿真翻页、左右滑动、上下滚动、护眼主题、目录书签与后台语音听书。",
+      "iconURL": "https://raw.githubusercontent.com/J0dgement/InkReader-iOS/main/InkReader/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#1A6DF0",
+      "versions": [
+        {
+          "version": "1.0.9",
+          "buildVersion": "9",
+          "date": "2026-12-19T14:32:24Z",
+          "localizedDescription": "自动构建 v1.0.9：支持 EPUB 封面与正文插图、3D 仿真卷页与左右滑动翻页动画、iOS 26/27 原生液态玻璃界面。",
+          "downloadURL": "https://github.com/J0dgement/InkReader-iOS/releases/download/latest/InkReader.ipa",
+          "size": 1940840,
+          "minOSVersion": "26.0"
+        }
+      ]
+    }
+  ]
+}
