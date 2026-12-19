@@ -15,7 +15,7 @@ permissions:
 jobs:
   build-ipa:
     name: Build Unsigned / Ad-hoc IPA
-    runs-on: macos-latest
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout Source
