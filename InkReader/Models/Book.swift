@@ -31,6 +31,7 @@ struct Book: Identifiable, Codable, Equatable {
     var totalChapters: Int
     var totalWords: Int
     var coverSeed: Int
+    var coverImageName: String? = nil
     var bookmarks: [Bookmark] = []
 
     var progressRatio: Double {

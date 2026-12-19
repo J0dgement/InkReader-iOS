@@ -103,16 +103,24 @@ enum ReaderFontFamily: String, CaseIterable, Identifiable, Codable {
 }
 
 enum ReadingMode: String, CaseIterable, Identifiable, Codable {
-    case paged
+    case curl
+    case slide
+    case fade
     case scroll
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .paged: return "左右翻页"
+        case .curl: return "仿真翻页"
+        case .slide: return "左右滑动"
+        case .fade: return "简约切换"
         case .scroll: return "上下滚动"
         }
+    }
+
+    var isPaged: Bool {
+        self != .scroll
     }
 }
 
@@ -197,10 +205,16 @@ final class ReaderSettingsStore: ObservableObject {
         let savedPadding = defaults.double(forKey: Keys.horizontalPadding)
         self.horizontalPadding = savedPadding > 0 ? min(max(savedPadding, 14), 32) : 20.0
 
-        if let raw = defaults.string(forKey: Keys.readingMode), let val = ReadingMode(rawValue: raw) {
-            self.readingMode = val
+        if let raw = defaults.string(forKey: Keys.readingMode) {
+            if let val = ReadingMode(rawValue: raw) {
+                self.readingMode = val
+            } else if raw == "paged" {
+                self.readingMode = .curl
+            } else {
+                self.readingMode = .curl
+            }
         } else {
-            self.readingMode = .paged
+            self.readingMode = .curl
         }
 
         self.keepScreenAwake = defaults.bool(forKey: Keys.keepScreenAwake)

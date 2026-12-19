@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 struct BookCoverView: View {
     let book: Book
     var compact: Bool = false
+    @EnvironmentObject private var bookStore: BookStore
 
     private struct EditorialPalette {
         let top: Color
@@ -78,78 +80,103 @@ struct BookCoverView: View {
         String(book.title.prefix(1))
     }
 
+    private var coverUIImage: UIImage? {
+        guard let url = bookStore.coverImageFileURL(for: book) else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 4.5 : 6, style: .continuous)
 
         ZStack(alignment: .topLeading) {
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: [palette.top, palette.bottom],
-                        startPoint: .top,
-                        endPoint: .bottom
+            if let uiImage = coverUIImage {
+                Color.clear
+                    .overlay(
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
                     )
-                )
+                    .clipShape(shape)
 
-            // Delicate bookbinding spine groove
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.03))
-                    .frame(width: compact ? 4 : 6)
-                Rectangle()
-                    .fill(palette.isDark ? Color.black.opacity(0.30) : Color.black.opacity(0.08))
-                    .frame(width: 0.6)
-                Spacer()
-            }
-            .clipShape(shape)
-
-            if compact {
-                // Clean miniature editorial cover (no cramped truncated text)
-                VStack(spacing: 3) {
-                    Spacer()
-                    Text(monogram)
-                        .font(.system(size: 19, weight: .semibold, design: .serif))
-                        .foregroundColor(palette.ink)
+                // Subtle book spine crease over real cover
+                HStack(spacing: 0) {
                     Rectangle()
-                        .fill(palette.accent)
-                        .frame(width: 12, height: 1.5)
-                        .clipShape(Capsule())
+                        .fill(Color.white.opacity(0.14))
+                        .frame(width: compact ? 3 : 5)
+                    Rectangle()
+                        .fill(Color.black.opacity(0.18))
+                        .frame(width: 0.6)
                     Spacer()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.leading, 3)
+                .clipShape(shape)
             } else {
-                // Full editorial book cover
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 4) {
+                shape
+                    .fill(
+                        LinearGradient(
+                            colors: [palette.top, palette.bottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                // Delicate bookbinding spine groove
+                HStack(spacing: 0) {
+                    Rectangle()
+                        .fill(palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.03))
+                        .frame(width: compact ? 4 : 6)
+                    Rectangle()
+                        .fill(palette.isDark ? Color.black.opacity(0.30) : Color.black.opacity(0.08))
+                        .frame(width: 0.6)
+                    Spacer()
+                }
+                .clipShape(shape)
+
+                if compact {
+                    VStack(spacing: 3) {
+                        Spacer()
+                        Text(monogram)
+                            .font(.system(size: 19, weight: .semibold, design: .serif))
+                            .foregroundColor(palette.ink)
                         Rectangle()
                             .fill(palette.accent)
-                            .frame(width: 12, height: 2)
+                            .frame(width: 12, height: 1.5)
                             .clipShape(Capsule())
                         Spacer()
-                        Text(book.format.badgeText)
-                            .font(.system(size: 8.5, weight: .medium))
-                            .tracking(0.8)
-                            .foregroundColor(palette.mutedInk.opacity(0.85))
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, 3)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            Rectangle()
+                                .fill(palette.accent)
+                                .frame(width: 12, height: 2)
+                                .clipShape(Capsule())
+                            Spacer()
+                            Text(book.format.badgeText)
+                                .font(.system(size: 8.5, weight: .medium))
+                                .tracking(0.8)
+                                .foregroundColor(palette.mutedInk.opacity(0.85))
+                        }
 
-                    Text(book.title)
-                        .font(.system(size: 13.5, weight: .semibold, design: .serif))
-                        .foregroundColor(palette.ink)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                        .padding(.top, 4)
+                        Text(book.title)
+                            .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                            .foregroundColor(palette.ink)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .padding(.top, 4)
 
-                    Spacer()
+                        Spacer()
 
-                    Text(book.author)
-                        .font(.system(size: 10))
-                        .foregroundColor(palette.mutedInk)
-                        .lineLimit(1)
+                        Text(book.author)
+                            .font(.system(size: 10))
+                            .foregroundColor(palette.mutedInk)
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 13)
+                    .padding(.trailing, 9)
+                    .padding(.vertical, 10)
                 }
-                .padding(.leading, 13)
-                .padding(.trailing, 9)
-                .padding(.vertical, 10)
             }
         }
         .overlay(

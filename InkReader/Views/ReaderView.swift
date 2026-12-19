@@ -211,67 +211,142 @@ struct ReaderView: View {
     // MARK: - Main Reading Area
 
     private var readerCanvas: some View {
-        VStack(spacing: 0) {
-            // Top subtle chapter header
-            HStack {
-                Text(currentChapter?.title ?? "")
-                    .font(.system(size: 12))
-                    .foregroundColor(settings.theme.secondaryTextColor)
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.horizontal, settings.horizontalPadding)
-            .frame(height: 28)
+        Group {
+            if settings.readingMode == .curl || settings.readingMode == .slide {
+                GeometryReader { geo in
+                    let bodyWidth = max(geo.size.width - CGFloat(settings.horizontalPadding) * 2, 40)
+                    let bodyHeight = max(geo.size.height - 60, 40)
+                    let bodySize = CGSize(width: bodyWidth, height: bodyHeight)
 
-            // Central reading body
-            GeometryReader { geo in
-                Group {
-                    if settings.readingMode == .paged {
-                        pagedBodyView(in: geo.size)
-                    } else {
-                        scrollBodyView
+                    PageTurnContainerView(
+                        transitionStyle: settings.readingMode == .curl ? .pageCurl : .scroll,
+                        chapters: chapters,
+                        currentChapterIndex: currentChapterIndex,
+                        currentPageIndex: currentPageIndex,
+                        bodyCanvasSize: bodySize,
+                        imagesFolderURL: bookStore.imagesFolderURL(for: bookID),
+                        theme: settings.theme,
+                        fontFamily: settings.fontFamily,
+                        fontSize: CGFloat(settings.fontSize),
+                        lineSpacing: CGFloat(settings.lineSpacing),
+                        horizontalPadding: CGFloat(settings.horizontalPadding),
+                        clockString: clockString,
+                        onPageChanged: { chIdx, pIdx, _, offset in
+                            currentChapterIndex = chIdx
+                            currentPageIndex = pIdx
+                            currentCharOffset = offset
+                            repaginateKeepingOffset()
+                            saveReadingProgress()
+                        },
+                        onCenterTap: {
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : AppleMotion.standard) {
+                                showControls.toggle()
+                            }
+                        }
+                    )
+                    .id(settings.readingMode)
+                    .onAppear {
+                        updateCanvasSize(bodySize)
+                    }
+                    .onChange(of: geo.size) { newGeoSize in
+                        let updated = CGSize(
+                            width: max(newGeoSize.width - CGFloat(settings.horizontalPadding) * 2, 40),
+                            height: max(newGeoSize.height - 60, 40)
+                        )
+                        updateCanvasSize(updated)
                     }
                 }
-                .onAppear {
-                    updateCanvasSize(geo.size)
-                }
-                .onChange(of: geo.size) { newSize in
-                    updateCanvasSize(newSize)
-                }
-            }
-            .padding(.horizontal, settings.horizontalPadding)
+            } else {
+                VStack(spacing: 0) {
+                    // Top subtle chapter header
+                    HStack {
+                        Text(currentChapter?.title ?? "")
+                            .font(.system(size: 12))
+                            .foregroundColor(settings.theme.secondaryTextColor)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, settings.horizontalPadding)
+                    .frame(height: 28)
 
-            // Bottom subtle status footer
-            HStack {
-                Text(clockString)
-                Spacer()
-                if settings.readingMode == .paged && !pages.isEmpty {
-                    Text("第 \(currentPageIndex + 1) / \(pages.count) 页")
-                } else {
-                    Text("第 \(currentChapterIndex + 1) / \(chapters.count) 章")
+                    // Central reading body (Fade paged or Vertical scroll)
+                    GeometryReader { geo in
+                        Group {
+                            if settings.readingMode == .fade {
+                                fadePagedBodyView(in: geo.size)
+                            } else {
+                                scrollBodyView
+                            }
+                        }
+                        .onAppear {
+                            updateCanvasSize(geo.size)
+                        }
+                        .onChange(of: geo.size) { newSize in
+                            updateCanvasSize(newSize)
+                        }
+                    }
+                    .padding(.horizontal, settings.horizontalPadding)
+
+                    // Bottom subtle status footer
+                    HStack {
+                        Text(clockString)
+                        Spacer()
+                        if settings.readingMode.isPaged && !pages.isEmpty {
+                            Text("第 \(currentPageIndex + 1) / \(pages.count) 页")
+                        } else {
+                            Text("第 \(currentChapterIndex + 1) / \(chapters.count) 章")
+                        }
+                        Spacer()
+                        Text(overallProgressPercentText)
+                    }
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundColor(settings.theme.secondaryTextColor)
+                    .padding(.horizontal, settings.horizontalPadding)
+                    .frame(height: 28)
                 }
-                Spacer()
-                Text(overallProgressPercentText)
             }
-            .font(.system(size: 11))
-            .monospacedDigit()
-            .foregroundColor(settings.theme.secondaryTextColor)
-            .padding(.horizontal, settings.horizontalPadding)
-            .frame(height: 28)
         }
     }
 
-    private func pagedBodyView(in size: CGSize) -> some View {
+    private func fadePagedBodyView(in size: CGSize) -> some View {
         ZStack {
             Color.clear
                 .contentShape(Rectangle())
 
             if currentPageIndex >= 0 && currentPageIndex < pages.count {
-                CoreTextPageView(attributedText: pages[currentPageIndex].attributedText)
-                    .frame(width: size.width, height: size.height)
-                    .allowsHitTesting(false)
+                let page = pages[currentPageIndex]
+                Group {
+                    switch page.content {
+                    case .text(let attr):
+                        CoreTextPageView(attributedText: attr)
+                            .frame(width: size.width, height: size.height)
+                            .allowsHitTesting(false)
+                    case .image(let imgName, let caption):
+                        let imgURL = bookStore.imageFileURL(for: bookID, imageName: imgName)
+                        VStack(spacing: 12) {
+                            if let cap = caption, !cap.isEmpty {
+                                Text(cap)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(settings.theme.textColor)
+                                    .multilineTextAlignment(.center)
+                            }
+                            if let uiImg = UIImage(contentsOfFile: imgURL.path) {
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                        }
+                        .frame(width: size.width, height: size.height)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .id("\(currentChapterIndex)-\(currentPageIndex)")
+                .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: "\(currentChapterIndex)-\(currentPageIndex)")
         .contentShape(Rectangle())
         .onTapGesture { location in
             handlePagedTap(at: location, width: size.width)
@@ -310,11 +385,23 @@ struct ReaderView: View {
 
                     let paragraphs = (currentChapter?.body ?? "").components(separatedBy: "\n")
                     ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
-                        Text(para)
-                            .font(Font(settings.fontFamily.uiFont(size: CGFloat(settings.fontSize)) as CTFont))
-                            .foregroundColor(settings.theme.textColor)
-                            .lineSpacing(CGFloat(settings.lineSpacing))
-                            .fixedSize(horizontal: false, vertical: true)
+                        if let imgName = Paginator.extractImageName(from: para) {
+                            let imgURL = bookStore.imageFileURL(for: bookID, imageName: imgName)
+                            if let uiImg = UIImage(contentsOfFile: imgURL.path) {
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                        } else if !para.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(para)
+                                .font(Font(settings.fontFamily.uiFont(size: CGFloat(settings.fontSize)) as CTFont))
+                                .foregroundColor(settings.theme.textColor)
+                                .lineSpacing(CGFloat(settings.lineSpacing))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
 
                     HStack(spacing: 14) {
@@ -460,7 +547,7 @@ struct ReaderView: View {
                         .disabled(currentChapterIndex <= 0)
                         .opacity(currentChapterIndex <= 0 ? 0.35 : 1.0)
 
-                        if settings.readingMode == .paged && pages.count > 1 {
+                        if settings.readingMode.isPaged && pages.count > 1 {
                             Slider(
                                 value: Binding(
                                     get: { Double(currentPageIndex) },
@@ -605,7 +692,7 @@ struct ReaderView: View {
         guard !chapters.isEmpty else { return "0%" }
         let chapterBase = Double(currentChapterIndex) / Double(chapters.count)
         let intraChapter: Double
-        if settings.readingMode == .paged && !pages.isEmpty {
+        if settings.readingMode.isPaged && !pages.isEmpty {
             intraChapter = (Double(currentPageIndex + 1) / Double(pages.count)) / Double(chapters.count)
         } else {
             intraChapter = 1.0 / Double(chapters.count)
@@ -748,7 +835,7 @@ struct ReaderView: View {
     private func toggleCurrentBookmark() {
         guard let chapter = currentChapter else { return }
         let excerpt: String
-        if settings.readingMode == .paged,
+        if settings.readingMode.isPaged,
            currentPageIndex >= 0,
            currentPageIndex < pages.count {
             excerpt = pages[currentPageIndex].plainPreview
@@ -793,9 +880,13 @@ struct ReaderView: View {
 
     private func startSpeakingCurrentChapter() {
         guard let chapter = currentChapter else { return }
+        let spokenBody = chapter.body
+            .components(separatedBy: "\n")
+            .filter { Paginator.extractImageName(from: $0) == nil }
+            .joined(separator: "\n")
         speechManager.speak(
             title: chapter.title,
-            body: chapter.body,
+            body: spokenBody,
             rate: settings.speechRate
         )
     }

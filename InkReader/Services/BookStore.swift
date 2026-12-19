@@ -42,6 +42,19 @@ final class BookStore: ObservableObject {
         bookFolderURL(for: bookID).appendingPathComponent("content.json")
     }
 
+    func imagesFolderURL(for bookID: UUID) -> URL {
+        bookFolderURL(for: bookID).appendingPathComponent("images", isDirectory: true)
+    }
+
+    func imageFileURL(for bookID: UUID, imageName: String) -> URL {
+        imagesFolderURL(for: bookID).appendingPathComponent(imageName)
+    }
+
+    func coverImageFileURL(for book: Book) -> URL? {
+        guard let name = book.coverImageName, !name.isEmpty else { return nil }
+        return bookFolderURL(for: book.id).appendingPathComponent(name)
+    }
+
     func loadBooksIndex() {
         guard fileManager.fileExists(atPath: indexFileURL.path),
               let data = try? Data(contentsOf: indexFileURL),
@@ -83,6 +96,23 @@ final class BookStore: ObservableObject {
         let contentData = try JSONEncoder().encode(content)
         try contentData.write(to: contentFileURL(for: id), options: .atomic)
 
+        var savedCoverName: String?
+        if let coverData = parsed.coverImageData, !coverData.isEmpty {
+            let coverName = "cover.img"
+            let coverURL = folder.appendingPathComponent(coverName)
+            try? coverData.write(to: coverURL, options: .atomic)
+            savedCoverName = coverName
+        }
+
+        if !parsed.images.isEmpty {
+            let imgDir = imagesFolderURL(for: id)
+            try? fileManager.createDirectory(at: imgDir, withIntermediateDirectories: true)
+            for (imgName, imgData) in parsed.images {
+                let imgURL = imgDir.appendingPathComponent(imgName)
+                try? imgData.write(to: imgURL, options: .atomic)
+            }
+        }
+
         let seed = parsed.title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7FFF_FFFF } % 6
         let firstTitle = parsed.chapters.first?.title ?? "第一章"
         let book = Book(
@@ -98,6 +128,7 @@ final class BookStore: ObservableObject {
             totalChapters: parsed.chapters.count,
             totalWords: parsed.totalWords,
             coverSeed: seed,
+            coverImageName: savedCoverName,
             bookmarks: []
         )
 

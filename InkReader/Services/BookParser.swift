@@ -23,6 +23,8 @@ struct ParsedBookResult {
     let format: BookFormat
     let chapters: [Chapter]
     let totalWords: Int
+    let coverImageData: Data?
+    let images: [String: Data]
 }
 
 enum BookParser {
@@ -135,7 +137,9 @@ enum BookParser {
             author: detectedAuthor,
             format: .txt,
             chapters: finalChapters,
-            totalWords: wordCount
+            totalWords: wordCount,
+            coverImageData: nil,
+            images: [:]
         )
     }
 
@@ -236,6 +240,19 @@ enum BookParser {
         var manifestMediaByID: [String: String] = [:]
         var ncxPath: String?
         var navPath: String?
+        var coverImagePath: String?
+
+        // EPUB 2 cover meta id: <meta name="cover" content="cover-img-id"/>
+        var metaCoverID: String?
+        let metaTags = allRegexCaptures(in: opfXML, pattern: #"<meta\b([^>]*)/?>"#)
+        for attrs in metaTags {
+            if let name = attributeValue("name", in: attrs)?.lowercased(),
+               name == "cover",
+               let content = attributeValue("content", in: attrs), !content.isEmpty {
+                metaCoverID = content
+                break
+            }
+        }
 
         let itemTags = allRegexCaptures(in: opfXML, pattern: #"<item\b([^>]*)/?>"#)
         for attrs in itemTags {
@@ -256,6 +273,32 @@ enum BookParser {
             if properties.contains("nav") {
                 navPath = resolvedPath
             }
+            if properties.contains("cover-image") {
+                coverImagePath = resolvedPath
+            }
+        }
+
+        // Fallback cover resolution via EPUB 2 metaCoverID or image item containing "cover"
+        if coverImagePath == nil, let cid = metaCoverID, let path = manifestHrefByID[cid] {
+            let media = (manifestMediaByID[cid] ?? "").lowercased()
+            if media.hasPrefix("image/") || isImagePath(path) {
+                coverImagePath = path
+            }
+        }
+        if coverImagePath == nil {
+            for (id, path) in manifestHrefByID {
+                let media = (manifestMediaByID[id] ?? "").lowercased()
+                if (media.hasPrefix("image/") || isImagePath(path))
+                    && (id.lowercased().contains("cover") || path.lowercased().contains("cover")) {
+                    coverImagePath = path
+                    break
+                }
+            }
+        }
+
+        var coverImageData: Data?
+        if let cPath = coverImagePath {
+            coverImageData = try? archive.extract(cPath)
         }
 
         // Parse TOC title mapping (normalized path -> title)
@@ -287,7 +330,10 @@ enum BookParser {
             spineIDs = manifestHrefByID.keys.sorted()
         }
 
+        var extractedImages: [String: Data] = [:]
+        var imageKeyByArchivePath: [String: String] = [:]
         var chapters: [Chapter] = []
+
         for itemID in spineIDs {
             guard let path = manifestHrefByID[itemID] else { continue }
             let media = (manifestMediaByID[itemID] ?? "").lowercased()
@@ -302,7 +348,14 @@ enum BookParser {
                 continue
             }
 
-            let parsed = extractReadableFromHTML(html)
+            let chapterDir = (path as NSString).deletingLastPathComponent
+            let parsed = extractReadableFromHTML(
+                html,
+                chapterDir: chapterDir,
+                archive: archive,
+                images: &extractedImages,
+                imageKeyByPath: &imageKeyByArchivePath
+            )
             guard !parsed.paragraphs.isEmpty else { continue }
 
             let tocTitle = tocTitleByPath[SimpleZipArchive.normalizePath(path)]
@@ -311,7 +364,7 @@ enum BookParser {
 
             var bodyParagraphs = parsed.paragraphs
             // Remove duplicate leading heading paragraph if identical to chapter title
-            if let first = bodyParagraphs.first {
+            if let first = bodyParagraphs.first, !first.hasPrefix("[[IMG:") {
                 let strippedFirst = first.replacingOccurrences(of: "　", with: "").trimmingCharacters(in: .whitespaces)
                 if strippedFirst == cleanTitle && bodyParagraphs.count > 1 {
                     bodyParagraphs.removeFirst()
@@ -334,6 +387,11 @@ enum BookParser {
             }
         }
 
+        // If no explicit cover was declared in OPF, use the first extracted illustration as cover
+        if coverImageData == nil, let firstImg = extractedImages.values.first {
+            coverImageData = firstImg
+        }
+
         guard !chapters.isEmpty else {
             throw BookParseError.invalidEPUB("未能提取到有效章节正文")
         }
@@ -347,7 +405,9 @@ enum BookParser {
             author: finalAuthor,
             format: .epub,
             chapters: chapters,
-            totalWords: totalWords
+            totalWords: totalWords,
+            coverImageData: coverImageData,
+            images: extractedImages
         )
     }
 
@@ -399,7 +459,18 @@ enum BookParser {
         }
     }
 
-    private static func extractReadableFromHTML(_ html: String) -> (heading: String?, paragraphs: [String]) {
+    private static func isImagePath(_ path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        return ["jpg", "jpeg", "png", "webp", "gif", "bmp"].contains(ext)
+    }
+
+    private static func extractReadableFromHTML(
+        _ html: String,
+        chapterDir: String,
+        archive: SimpleZipArchive,
+        images: inout [String: Data],
+        imageKeyByPath: inout [String: String]
+    ) -> (heading: String?, paragraphs: [String]) {
         // Extract heading candidate from h1/h2/h3 or title before stripping
         var heading: String?
         for tag in ["h1", "h2", "h3", "title"] {
@@ -431,6 +502,48 @@ enum BookParser {
             }
         }
 
+        // Replace <img> and SVG <image> tags with [[IMG:key]] markers and extract their binary data
+        if let imgRegex = try? NSRegularExpression(
+            pattern: #"<(?:img|image)\b([^>]*)/?>"#,
+            options: [.caseInsensitive]
+        ) {
+            let matches = imgRegex.matches(
+                in: working,
+                options: [],
+                range: NSRange(working.startIndex..<working.endIndex, in: working)
+            )
+            for match in matches.reversed() {
+                guard match.numberOfRanges >= 2,
+                      let fullRange = Range(match.range(at: 0), in: working),
+                      let attrRange = Range(match.range(at: 1), in: working) else {
+                    continue
+                }
+                let attrs = String(working[attrRange])
+                let rawHref = attributeValue("src", in: attrs)
+                    ?? attributeValue("xlink:href", in: attrs)
+                    ?? attributeValue("href", in: attrs)
+
+                guard let href = rawHref, !href.isEmpty else {
+                    working.replaceSubrange(fullRange, with: "")
+                    continue
+                }
+
+                let resolved = resolveRelativePath(baseDir: chapterDir, href: decodeHTMLEntities(href))
+                if let existingKey = imageKeyByPath[resolved] {
+                    working.replaceSubrange(fullRange, with: "\n[[IMG:\(existingKey)]]\n")
+                } else if let imgData = try? archive.extract(resolved), !imgData.isEmpty {
+                    let ext = (resolved as NSString).pathExtension.lowercased()
+                    let safeExt = ext.isEmpty ? "img" : ext
+                    let key = "img_\(images.count).\(safeExt)"
+                    images[key] = imgData
+                    imageKeyByPath[resolved] = key
+                    working.replaceSubrange(fullRange, with: "\n[[IMG:\(key)]]\n")
+                } else {
+                    working.replaceSubrange(fullRange, with: "")
+                }
+            }
+        }
+
         // Replace block closing/break tags with newline
         if let blockRegex = try? NSRegularExpression(
             pattern: #"(?:<br\s*/?>|</p>|</div>|</li>|</h[1-6]>|</blockquote>|</tr>)"#,
@@ -448,7 +561,10 @@ enum BookParser {
                 .replacingOccurrences(of: "\u{3000}", with: " ")
                 .replacingOccurrences(of: "\u{00A0}", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
+            if trimmed.isEmpty { continue }
+            if trimmed.hasPrefix("[[IMG:") && trimmed.hasSuffix("]]") {
+                paragraphs.append(trimmed)
+            } else {
                 paragraphs.append("　　" + trimmed)
             }
         }
