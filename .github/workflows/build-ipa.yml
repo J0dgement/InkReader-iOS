@@ -14,12 +14,34 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Build Unsigned / Ad-hoc IPA
+    name: Build Unsigned / Ad-hoc IPA & Update SideStore Source
     runs-on: macos-26-intel
 
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
+
+      - name: Locate Project Root
+        id: locate
+        run: |
+          SPEC_PATH=$(find . -maxdepth 3 -name "project.yml" | head -n 1)
+          if [ -z "$SPEC_PATH" ]; then
+            echo "Error: project.yml not found in repository!"
+            ls -la
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SPEC_PATH")
+          echo "Found project.yml in: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Compute Version
+        id: ver
+        run: |
+          APP_VER="1.0.${{ github.run_number }}"
+          BUILD_NUM="${{ github.run_number }}"
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "Building InkReader v$APP_VER ($BUILD_NUM)"
 
       - name: Ensure XcodeGen Installed
         run: |
@@ -29,9 +51,11 @@ jobs:
           xcodegen --version
 
       - name: Generate Xcode Project
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: xcodegen generate
 
       - name: Build iOS App (Release)
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: |
           xcodebuild build \
             -project InkReader.xcodeproj \
@@ -40,12 +64,15 @@ jobs:
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath build \
+            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM=""
 
-      - name: Package IPA for Sideloadly / SideStore / TrollStore
+      - name: Package IPA for SideStore / AltStore / Sideloadly / TrollStore
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/InkReader.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -60,8 +87,8 @@ jobs:
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/InkReader.app
           codesign --force --deep --sign - Payload/InkReader.app
-          ditto -c -k --sequesterRsrc --keepParent Payload InkReader.ipa
-          ls -lh InkReader.ipa
+          ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/InkReader.ipa"
+          ls -lh "$GITHUB_WORKSPACE/InkReader.ipa"
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
@@ -70,9 +97,62 @@ jobs:
           path: InkReader.ipa
           if-no-files-found: error
 
-      - name: Publish Release IPA (on version tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: InkReader.ipa
-          generate_release_notes: true
+      - name: Publish Latest Release for OTA Updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest InkReader.ipa --clobber
+            gh release edit latest --title "墨阅 InkReader v${VERSION}" --notes "自动构建版本 v${VERSION}（供 SideStore / AltStore 手机端直接无线更新）"
+          else
+            gh release create latest InkReader.ipa --title "墨阅 InkReader v${VERSION}" --notes "自动构建版本 v${VERSION}（供 SideStore / AltStore 手机端直接无线更新）"
+          fi
+
+      - name: Generate and Commit SideStore source.json
+        run: |
+          IPA_SIZE=$(stat -f%z InkReader.ipa)
+          NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          REPO="${{ github.repository }}"
+          BRANCH="${{ github.ref_name }}"
+          VERSION="${{ steps.ver.outputs.version }}"
+          BUILD_NUM="${{ steps.ver.outputs.build }}"
+
+          cat <<EOF > source.json
+          {
+            "\$schema": "https://github.com/SideStore/sidestore-source-types/raw/main/schema.json",
+            "name": "墨阅专属更新源",
+            "identifier": "com.inkreader.source",
+            "subtitle": "墨阅 InkReader iOS 原生小说阅读器自动更新源",
+            "apps": [
+              {
+                "name": "墨阅",
+                "bundleIdentifier": "com.inkreader.ios",
+                "developerName": "InkReader",
+                "subtitle": "纯净无广告的 iOS 原生液态玻璃小说阅读器",
+                "localizedDescription": "支持本地 TXT（UTF-8/GBK/Big5 自动识别与智能分章）与 EPUB（含封面图与正文插图），支持 3D 仿真翻页、左右滑动、上下滚动、护眼主题、目录书签与后台语音听书。",
+                "iconURL": "https://raw.githubusercontent.com/${REPO}/${BRANCH}/InkReader/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+                "tintColor": "#1A6DF0",
+                "versions": [
+                  {
+                    "version": "${VERSION}",
+                    "buildVersion": "${BUILD_NUM}",
+                    "date": "${NOW_ISO}",
+                    "localizedDescription": "自动构建 v${VERSION}：支持 EPUB 封面与正文插图、3D 仿真卷页与左右滑动翻页动画、iOS 26/27 原生液态玻璃界面。",
+                    "downloadURL": "https://github.com/${REPO}/releases/download/latest/InkReader.ipa",
+                    "size": ${IPA_SIZE},
+                    "minOSVersion": "26.0"
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update SideStore source.json for v${VERSION} [skip ci]"
+            git push
+          fi
