@@ -2,7 +2,7 @@ name: InkReader
 options:
   bundleIdPrefix: com.inkreader
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "26.0"
   developmentLanguage: zh-Hans
 settings:
   base:
@@ -15,7 +15,7 @@ targets:
   InkReader:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "26.0"
     sources:
       - path: InkReader
         excludes:

@@ -68,6 +68,7 @@ struct ChapterListSheet: View {
                 }
             }
         }
+        .liquidSheetBackground()
     }
 
     private var chaptersListView: some View {

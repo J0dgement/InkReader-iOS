@@ -169,6 +169,7 @@ struct ReaderSettingsSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("阅读设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -179,5 +180,6 @@ struct ReaderSettingsSheet: View {
                 }
             }
         }
+        .liquidSheetBackground()
     }
 }

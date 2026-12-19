@@ -71,6 +71,7 @@ struct ReaderView: View {
     let bookID: UUID
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var bookStore: BookStore
     @EnvironmentObject private var settings: ReaderSettingsStore
     @StateObject private var speechManager = SpeechManager()
@@ -125,13 +126,21 @@ struct ReaderView: View {
                 readerCanvas
             }
 
-            // Control bars
+            // Control bars (scale from 0.96 + opacity, never scale(0); critically damped spring)
             if showControls {
                 controlsOverlay
-                    .transition(.opacity)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.96))
+                    )
             } else if speechManager.isSpeaking {
                 miniSpeechPill
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom).combined(with: .opacity)
+                    )
             }
 
             // Extra software night dimming overlay
@@ -244,7 +253,8 @@ struct ReaderView: View {
                 Spacer()
                 Text(overallProgressPercentText)
             }
-            .font(.system(size: 11, design: .monospaced))
+            .font(.system(size: 11))
+            .monospacedDigit()
             .foregroundColor(settings.theme.secondaryTextColor)
             .padding(.horizontal, settings.horizontalPadding)
             .frame(height: 28)
@@ -307,7 +317,7 @@ struct ReaderView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    HStack(spacing: 16) {
+                    HStack(spacing: 14) {
                         Button {
                             if currentChapterIndex > 0 {
                                 jumpToChapter(currentChapterIndex - 1, charOffset: 0)
@@ -317,13 +327,12 @@ struct ReaderView: View {
                             Text("上一章")
                                 .font(.system(size: 15, weight: .medium))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(settings.theme.secondaryTextColor.opacity(0.15))
+                                .padding(.vertical, 12)
                                 .foregroundColor(settings.theme.textColor)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .nativeLiquidGlass(in: Capsule())
                         }
                         .disabled(currentChapterIndex <= 0)
-                        .opacity(currentChapterIndex <= 0 ? 0.4 : 1.0)
+                        .opacity(currentChapterIndex <= 0 ? 0.35 : 1.0)
 
                         Button {
                             if currentChapterIndex + 1 < chapters.count {
@@ -334,13 +343,12 @@ struct ReaderView: View {
                             Text("下一章")
                                 .font(.system(size: 15, weight: .medium))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(settings.theme.secondaryTextColor.opacity(0.15))
+                                .padding(.vertical, 12)
                                 .foregroundColor(settings.theme.textColor)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .nativeLiquidGlass(in: Capsule())
                         }
                         .disabled(currentChapterIndex + 1 >= chapters.count)
-                        .opacity(currentChapterIndex + 1 >= chapters.count ? 0.4 : 1.0)
+                        .opacity(currentChapterIndex + 1 >= chapters.count ? 0.35 : 1.0)
                     }
                     .padding(.vertical, 24)
                 }
@@ -357,184 +365,188 @@ struct ReaderView: View {
         }
     }
 
-    // MARK: - Controls Overlay
+    // MARK: - Native iOS 26 / iOS 27 Liquid Glass Controls Overlay
 
     private var controlsOverlay: some View {
         VStack(spacing: 0) {
-            // Top navigation bar
-            HStack(spacing: 14) {
-                Button {
-                    saveReadingProgress()
-                    speechManager.stop()
-                    dismiss()
-                } label: {
-                    HStack(spacing: 4) {
+            // Native GlassEffectContainer Top Bar
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 10) {
+                    Button {
+                        TactileHaptic.lightImpact()
+                        saveReadingProgress()
+                        speechManager.stop()
+                        dismiss()
+                    } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 17, weight: .semibold))
-                        Text("书架")
-                            .font(.system(size: 16))
+                            .frame(width: 42, height: 42)
                     }
+                    .nativeLiquidGlass(in: Circle())
+                    .accessibilityLabel("返回书架")
+
+                    Spacer(minLength: 4)
+
+                    Text(currentBook?.title ?? "")
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .nativeLiquidGlass(in: Capsule())
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        TactileHaptic.selection()
+                        toggleCurrentBookmark()
+                    } label: {
+                        Image(systemName: hasBookmarkOnCurrentPosition ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(hasBookmarkOnCurrentPosition ? .orange : settings.theme.textColor)
+                            .frame(width: 42, height: 42)
+                    }
+                    .nativeLiquidGlass(in: Circle())
+                    .accessibilityLabel("添加或移除书签")
                 }
-
-                Spacer()
-
-                Text(currentBook?.title ?? "")
-                    .font(.system(size: 15, weight: .medium))
-                    .lineLimit(1)
-
-                Spacer()
-
-                Button {
-                    toggleCurrentBookmark()
-                } label: {
-                    Image(systemName: hasBookmarkOnCurrentPosition ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 17))
-                        .foregroundColor(hasBookmarkOnCurrentPosition ? .orange : settings.theme.textColor)
-                }
-                .accessibilityLabel("添加或移除书签")
             }
             .foregroundColor(settings.theme.textColor)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(settings.theme.toolbarBackground.ignoresSafeArea(edges: .top))
+            .padding(.top, 8)
 
             // Middle tap-to-dismiss area
             Color.black.opacity(0.001)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : AppleMotion.standard) {
                         showControls = false
                     }
                 }
 
-            // Bottom control bar
-            VStack(spacing: 14) {
-                if speechManager.isSpeaking {
+            // Native GlassEffectContainer Bottom Pills
+            GlassEffectContainer(spacing: 12) {
+                VStack(spacing: 10) {
+                    if speechManager.isSpeaking {
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform")
+                                .foregroundColor(.blue)
+                            Text(speechManager.isPaused ? "听书已暂停" : "正在朗读本章")
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            Button(speechManager.isPaused ? "继续" : "暂停") {
+                                speechManager.togglePause()
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            Button("停止") {
+                                speechManager.stop()
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.red)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .nativeLiquidGlass(in: Capsule())
+                    }
+
+                    // Floating Chapter / Page Slider Capsule
                     HStack(spacing: 12) {
-                        Image(systemName: "waveform")
-                            .foregroundColor(.accentColor)
-                        Text(speechManager.isPaused ? "听书已暂停" : "正在朗读本章")
-                            .font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Button(speechManager.isPaused ? "继续" : "暂停") {
-                            speechManager.togglePause()
+                        Button {
+                            if currentChapterIndex > 0 {
+                                jumpToChapter(currentChapterIndex - 1, charOffset: 0)
+                            }
+                        } label: {
+                            Text("上一章")
+                                .font(.system(size: 13, weight: .medium))
                         }
-                        .font(.system(size: 13, weight: .semibold))
-                        Button("停止") {
-                            speechManager.stop()
-                        }
-                        .font(.system(size: 13))
-                        .foregroundColor(.red)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(settings.theme.backgroundColor.opacity(0.7))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+                        .disabled(currentChapterIndex <= 0)
+                        .opacity(currentChapterIndex <= 0 ? 0.35 : 1.0)
 
-                // Chapter jump & page slider
-                HStack(spacing: 12) {
-                    Button {
-                        if currentChapterIndex > 0 {
-                            jumpToChapter(currentChapterIndex - 1, charOffset: 0)
-                        }
-                    } label: {
-                        Text("上一章")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .disabled(currentChapterIndex <= 0)
-                    .opacity(currentChapterIndex <= 0 ? 0.4 : 1.0)
-
-                    if settings.readingMode == .paged && pages.count > 1 {
-                        Slider(
-                            value: Binding(
-                                get: { Double(currentPageIndex) },
-                                set: { newVal in
-                                    let idx = min(max(Int(round(newVal)), 0), pages.count - 1)
-                                    if idx != currentPageIndex {
-                                        currentPageIndex = idx
-                                        currentCharOffset = pages[idx].charRange.location
-                                        saveReadingProgress()
+                        if settings.readingMode == .paged && pages.count > 1 {
+                            Slider(
+                                value: Binding(
+                                    get: { Double(currentPageIndex) },
+                                    set: { newVal in
+                                        let idx = min(max(Int(round(newVal)), 0), pages.count - 1)
+                                        if idx != currentPageIndex {
+                                            currentPageIndex = idx
+                                            currentCharOffset = pages[idx].charRange.location
+                                            saveReadingProgress()
+                                        }
                                     }
-                                }
-                            ),
-                            in: 0...Double(max(pages.count - 1, 1)),
-                            step: 1
-                        )
-                    } else if chapters.count > 1 {
-                        Slider(
-                            value: Binding(
-                                get: { Double(currentChapterIndex) },
-                                set: { newVal in
-                                    let idx = min(max(Int(round(newVal)), 0), chapters.count - 1)
-                                    if idx != currentChapterIndex {
-                                        jumpToChapter(idx, charOffset: 0)
+                                ),
+                                in: 0...Double(max(pages.count - 1, 1)),
+                                step: 1
+                            )
+                        } else if chapters.count > 1 {
+                            Slider(
+                                value: Binding(
+                                    get: { Double(currentChapterIndex) },
+                                    set: { newVal in
+                                        let idx = min(max(Int(round(newVal)), 0), chapters.count - 1)
+                                        if idx != currentChapterIndex {
+                                            jumpToChapter(idx, charOffset: 0)
+                                        }
                                     }
-                                }
-                            ),
-                            in: 0...Double(max(chapters.count - 1, 1)),
-                            step: 1
-                        )
-                    } else {
-                        Spacer()
-                    }
-
-                    Button {
-                        if currentChapterIndex + 1 < chapters.count {
-                            jumpToChapter(currentChapterIndex + 1, charOffset: 0)
-                        }
-                    } label: {
-                        Text("下一章")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .disabled(currentChapterIndex + 1 >= chapters.count)
-                    .opacity(currentChapterIndex + 1 >= chapters.count ? 0.4 : 1.0)
-                }
-
-                Divider()
-
-                // 4 primary action tabs
-                HStack {
-                    toolbarActionButton(icon: "list.bullet", title: "目录") {
-                        activeSheet = .chapters
-                    }
-
-                    Spacer()
-
-                    toolbarActionButton(
-                        icon: settings.theme.isDark ? "sun.max.fill" : "moon.fill",
-                        title: settings.theme.isDark ? "日间" : "夜间"
-                    ) {
-                        if settings.theme.isDark {
-                            settings.theme = lastLightTheme
+                                ),
+                                in: 0...Double(max(chapters.count - 1, 1)),
+                                step: 1
+                            )
                         } else {
-                            lastLightTheme = settings.theme
-                            settings.theme = .oledBlack
+                            Spacer()
+                        }
+
+                        Button {
+                            if currentChapterIndex + 1 < chapters.count {
+                                jumpToChapter(currentChapterIndex + 1, charOffset: 0)
+                            }
+                        } label: {
+                            Text("下一章")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .disabled(currentChapterIndex + 1 >= chapters.count)
+                        .opacity(currentChapterIndex + 1 >= chapters.count ? 0.35 : 1.0)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .nativeLiquidGlass(in: Capsule())
+
+                    // Floating 4-Tab Liquid Glass Pill Bar
+                    HStack(spacing: 4) {
+                        toolbarActionButton(icon: "list.bullet", title: "目录", isActive: false) {
+                            activeSheet = .chapters
+                        }
+
+                        toolbarActionButton(
+                            icon: settings.theme.isDark ? "sun.max.fill" : "moon.fill",
+                            title: settings.theme.isDark ? "日间" : "夜间",
+                            isActive: settings.theme.isDark
+                        ) {
+                            if settings.theme.isDark {
+                                settings.theme = lastLightTheme
+                            } else {
+                                lastLightTheme = settings.theme
+                                settings.theme = .oledBlack
+                            }
+                        }
+
+                        toolbarActionButton(
+                            icon: speechManager.isSpeaking ? "stop.circle.fill" : "headphones",
+                            title: speechManager.isSpeaking ? "停听" : "听书",
+                            isActive: speechManager.isSpeaking
+                        ) {
+                            toggleSpeechPlayback()
+                        }
+
+                        toolbarActionButton(icon: "textformat.size", title: "设置", isActive: false) {
+                            activeSheet = .settings
                         }
                     }
-
-                    Spacer()
-
-                    toolbarActionButton(
-                        icon: speechManager.isSpeaking ? "stop.circle.fill" : "headphones",
-                        title: speechManager.isSpeaking ? "停听" : "听书"
-                    ) {
-                        toggleSpeechPlayback()
-                    }
-
-                    Spacer()
-
-                    toolbarActionButton(icon: "textformat.size", title: "设置") {
-                        activeSheet = .settings
-                    }
+                    .padding(5)
+                    .nativeLiquidGlass(in: Capsule())
                 }
-                .padding(.horizontal, 12)
             }
             .foregroundColor(settings.theme.textColor)
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
-            .background(settings.theme.toolbarBackground.ignoresSafeArea(edges: .bottom))
+            .padding(.bottom, 10)
         }
     }
 
@@ -543,7 +555,7 @@ struct ReaderView: View {
             Spacer()
             HStack(spacing: 14) {
                 Image(systemName: "waveform")
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(.blue)
                 Text(speechManager.isPaused ? "已暂停" : "听书中")
                     .font(.system(size: 13, weight: .medium))
                 Button {
@@ -559,25 +571,32 @@ struct ReaderView: View {
                 }
             }
             .foregroundColor(settings.theme.textColor)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(settings.theme.toolbarBackground.opacity(0.95))
-            .clipShape(Capsule())
-            .shadow(color: Color.black.opacity(0.2), radius: 6, x: 0, y: 2)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .nativeLiquidGlass(in: Capsule())
             .padding(.bottom, 34)
         }
     }
 
-    private func toolbarActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
+    private func toolbarActionButton(icon: String, title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 19))
+                    .font(.system(size: 17, weight: isActive ? .semibold : .regular))
                 Text(title)
-                    .font(.system(size: 11))
+                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
             }
-            .frame(width: 56)
+            .foregroundColor(isActive ? .blue : settings.theme.textColor)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background {
+                if isActive {
+                    Capsule()
+                        .fill(settings.theme.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06))
+                }
+            }
         }
+        .buttonStyle(TactilePressButtonStyle(pressedScale: 0.95))
     }
 
     // MARK: - Pagination & Navigation Logic
@@ -645,8 +664,9 @@ struct ReaderView: View {
     }
 
     private func handlePagedTap(at point: CGPoint, width: CGFloat) {
+        let toggleAnim: Animation = reduceMotion ? .easeOut(duration: 0.15) : AppleMotion.standard
         if showControls {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(toggleAnim) {
                 showControls = false
             }
             return
@@ -660,7 +680,7 @@ struct ReaderView: View {
         } else if point.x > rightZone {
             goToNextPage()
         } else {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(toggleAnim) {
                 showControls = true
             }
         }
